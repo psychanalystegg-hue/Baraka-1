@@ -1,8 +1,8 @@
 {
-  "id": "./",
+  "id": "./baraka.html",
   "name": "نظام البركة",
   "short_name": "البركة",
-  "start_url": "./",
+  "start_url": "./baraka.html",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
