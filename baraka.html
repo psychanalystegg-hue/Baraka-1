@@ -260,6 +260,8 @@ function ceil2p(x){
 }
 function n2(v){return Number(v||0).toFixed(2);}
 function ml(y,m){return MONTHS[m-1]+" "+y;}
+function invNotes(inv){var a=[];if(inv&&inv.carryNote)a.push(inv.carryNote);if(inv&&inv.note)a.push(inv.note);return a.join(" — ");}
+function escA(t){return String(t==null?"":t).replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;");}
 function cym(){var d=new Date();return{y:d.getFullYear(),m:d.getMonth()+1};}
 function fmtPhone(p){
   if(!p)return "";
@@ -653,7 +655,7 @@ function invoiceHTML(inv,c,r){
     +'<tr><td>مصاريف التأخير</td><td></td><td></td><td>'+n2(inv.lateFees||0)+'</td><td></td></tr>'
     +'<tr><td>مصاريف الدراسة</td><td></td><td></td><td>'+n2(inv.studyFees||0)+'</td><td></td></tr>'
     +'<tr><td>مصاريف صيانة المحول</td><td></td><td></td><td>'+n2(inv.transformerMaint||0)+'</td><td></td></tr>'
-    +'<tr><td>CREDIT / الذمة</td><td></td><td></td><td>'+n2(inv.debt||0)+'</td><td></td></tr>'
+    +'<tr><td>CREDIT / الذمة</td><td></td><td></td><td>'+n2(inv.debt||0)+'</td><td style="font-size:10px">'+invNotes(inv)+'</td></tr>'
     +'<tr class="total-row"><td>Net à payer &nbsp; الواجب أداؤه بالدرهم</td><td></td><td></td>'
     +'<td style="font-size:16px;color:#f59e0b">'+n2(realTotal)+'</td><td></td></tr>'
     +'</tbody></table>'
@@ -780,6 +782,7 @@ function buildWAMsg(inv,c,r){
     +"▪️ الاستهلاك: *"+inv.consumption+" كيلواط*\n"
     +"▪️ سعر الوحدة: "+n2(inv.unitPrice)+" د/ك\n"
     +"━━━━━━━━━━━━━━━━━\n"
+    +(invNotes(inv)?"📝 ملاحظة: "+invNotes(inv)+"\n":"")
     +"💵 *الواجب أداؤه: "+n2(inv.totalDue)+" درهم*\n"
     +"📆 آخر أجل: *"+inv.dueDate+"*\n"
     +"━━━━━━━━━━━━━━━━━\n"
@@ -1464,31 +1467,8 @@ window.togglePaid=function(id){
   if(!inv) return;
   var newPaid=!inv.paid;
   var newInvoices=DB.invoices.map(function(x){return x.id===id?_merge(x,{paid:newPaid}):x;});
-  // ترحيل الذمة تلقائياً للشهر التالي
-  if(!newPaid){
-    // أصبحت غير مؤداة — أضف مبلغها لذمة المنخرط
-    var cust=DB.customers.find(function(x){return x.id===inv.customerId;});
-    if(cust){
-      var newDebt=ceil2((cust.debt||0)+(inv.totalDue||0));
-      var newCustomers=DB.customers.map(function(x){return x.id===cust.id?_merge(x,{debt:newDebt}):x;});
-      persist(_merge(DB,{invoices:newInvoices,customers:newCustomers}));
-      showToast("✗ غير مؤداة — تم إضافة "+n2(inv.totalDue)+" درهم للذمة","err");
-      return;
-    }
-  } else {
-    // أصبحت مؤداة — احذف مبلغها من ذمة المنخرط إن وُجد
-    var cust2=DB.customers.find(function(x){return x.id===inv.customerId;});
-    if(cust2&&(cust2.debt||0)>0){
-      var newDebt2=Math.max(0,ceil2((cust2.debt||0)-(inv.totalDue||0)));
-      var newCustomers2=DB.customers.map(function(x){return x.id===cust2.id?_merge(x,{debt:newDebt2}):x;});
-      persist(_merge(DB,{invoices:newInvoices,customers:newCustomers2}));
-      showToast("✓ مؤداة — تم تحديث الذمة");
-      if(confirm("🧾 هل تريد طباعة وصل استخلاص الآن؟"))printReceiptById(id);
-      return;
-    }
-  }
   persist(_merge(DB,{invoices:newInvoices}));
-  showToast(newPaid?"✓ مؤداة":"✗ غير مؤداة");
+  showToast(newPaid?"✓ مؤداة":"✗ غير مؤداة (لم تُضف للذمة — الإضافة يدوية من نافذة الفاتورة)");
   if(newPaid&&confirm("🧾 هل تريد طباعة وصل استخلاص الآن؟"))printReceiptById(id);
 };
 window.printInvById=function(id){
@@ -1743,6 +1723,10 @@ window.openReadingModal=function(cid,rid,y,m){
     +'<label class="lbl">مصاريف التأخير (درهم)<input id="rd-late" type="number" value="'+n2(existInv?existInv.lateFees:0)+'" oninput="updateRC()"/></label>'
     +'<label class="lbl">مصاريف الدراسة (درهم)<input id="rd-study" type="number" value="'+n2(existInv?existInv.studyFees:0)+'" oninput="updateRC()"/></label>'
     +'<label class="lbl">الذمة / CREDIT (درهم)<input id="rd-debt" type="number" value="'+n2(existInv?existInv.debt:(customer.debt||0))+'" oninput="updateRC()"/></label>'
+    +'<div style="grid-column:1/-1"><button type="button" class="bs" style="width:100%" onclick="openCarryPicker()">🗓️ إضافة أشهر غير مستخلصة إلى الذمة (يدوياً)</button>'
+    +'<div id="rd-carry-panel" style="display:none;margin-top:8px"></div>'
+    +'<div id="rd-carry-note" class="info" style="margin-top:8px;'+((existInv&&existInv.carryNote)?'':'display:none')+'">'+escA(existInv?existInv.carryNote:"")+'</div></div>'
+    +'<label class="lbl" style="grid-column:1/-1">ملاحظات تظهر في الفاتورة (اختياري)<input id="rd-note" type="text" value="'+escA(existInv?existInv.note:"")+'" placeholder="مثال: ذمة شهر ماي"/></label>'
     +'</div>'
     +'<div class="info" style="margin-bottom:14px">📅 شهر الاستهلاك: <strong id="rd-mth">'+((consumptionMonth(pcd)||{}).label||"—")+'</strong></div>'
     +'<div class="cb"><div class="cb-ttl">📊 ملخص الحساب</div>'
@@ -1766,7 +1750,56 @@ window.openReadingModal=function(cid,rid,y,m){
     +' <button class="bg" onclick="closeModal()">إلغاء</button></div>'
     +'</div></div>');
   window._rdMeta={cid:cid,rid:rid,y:y,m:m,region:region,customer:customer};
+  window._rdCarried=existInv&&existInv.carried?existInv.carried.slice():[];
+  window._rdCarryNote=existInv&&existInv.carryNote?existInv.carryNote:"";
   updateRC();
+};
+window.openCarryPicker=function(){
+  var meta=window._rdMeta;if(!meta)return;
+  var panel=document.getElementById("rd-carry-panel");if(!panel)return;
+  if(panel.style.display!=="none"){panel.style.display="none";return;}
+  var cur=DB.invoices.find(function(x){return x.customerId===meta.cid&&x.year===meta.y&&x.month===meta.m;});
+  var list=DB.invoices.filter(function(x){
+    return x.customerId===meta.cid&&!x.paid&&!(x.year===meta.y&&x.month===meta.m);
+  }).sort(function(a,b){return (a.year*100+a.month)-(b.year*100+b.month);});
+  if(!list.length){panel.style.display="block";panel.innerHTML='<div class="info">لا توجد فواتير غير مستخلصة لهذا المنخرط.</div>';return;}
+  var sel=window._rdCarried||[];
+  var rows=list.map(function(x){
+    var other=DB.invoices.find(function(o){return o.id!==(cur?cur.id:"")&&o.carried&&o.carried.indexOf(x.id)>=0;});
+    var dis=other?" disabled":"";
+    var chk=sel.indexOf(x.id)>=0?" checked":"";
+    return '<label style="display:flex;gap:8px;align-items:center;padding:6px 4px;border-bottom:1px solid var(--bdr)'+(other?';opacity:.55':'')+'">'
+      +'<input type="checkbox" class="carry-chk" value="'+x.id+'" data-amt="'+(x.totalDue||0)+'"'+chk+dis+'/>'
+      +'<span style="flex:1">'+ml(x.year,x.month)+(other?' <small>(مُضافة سابقاً في فاتورة '+ml(other.year,other.month)+')</small>':'')+'</span>'
+      +'<strong>'+n2(x.totalDue)+' درهم</strong></label>';
+  }).join("");
+  panel.style.display="block";
+  panel.innerHTML='<div style="border:1px solid var(--bdr);border-radius:8px;padding:8px;background:#fff">'
+    +'<div style="font-size:12px;color:var(--mt);margin-bottom:6px">اختر الأشهر المراد إضافتها إلى الذمة:</div>'+rows
+    +'<div style="display:flex;gap:8px;margin-top:8px"><button type="button" class="bp" onclick="applyCarry()">✔️ تطبيق</button>'
+    +'<button type="button" class="bg" onclick="document.getElementById(\'rd-carry-panel\').style.display=\'none\'">إغلاق</button></div></div>';
+};
+window.applyCarry=function(){
+  var meta=window._rdMeta;if(!meta)return;
+  var boxes=[].slice.call(document.querySelectorAll("#rd-carry-panel .carry-chk"));
+  var old=window._rdCarried||[];
+  var amtOf=function(id){var x=DB.invoices.find(function(i){return i.id===id;});return x?(x.totalDue||0):0;};
+  var newSel=boxes.filter(function(b){return b.checked&&!b.disabled;}).map(function(b){return b.value;});
+  // الفواتير المضافة سابقاً والتي لا تظهر في القائمة (مثلاً أصبحت مؤداة) تبقى كما هي
+  var visible=boxes.map(function(b){return b.value;});
+  old.forEach(function(id){if(visible.indexOf(id)<0&&newSel.indexOf(id)<0)newSel.push(id);});
+  var sum=function(a){return a.reduce(function(s,id){return s+amtOf(id);},0);};
+  var delta=sum(newSel)-sum(old);
+  var dEl=document.getElementById("rd-debt");
+  dEl.value=n2(Math.max(0,ceil2(parseFloat(dEl.value||0)+delta)));
+  window._rdCarried=newSel;
+  var parts=newSel.map(function(id){var x=DB.invoices.find(function(i){return i.id===id;});return x?ml(x.year,x.month)+" ("+n2(x.totalDue)+")":"";}).filter(Boolean);
+  window._rdCarryNote=parts.length?"فواتير غير مستخلصة: "+parts.join(" ، "):"";
+  var nEl=document.getElementById("rd-carry-note");
+  nEl.textContent=window._rdCarryNote;nEl.style.display=window._rdCarryNote?"block":"none";
+  document.getElementById("rd-carry-panel").style.display="none";
+  updateRC();
+  showToast(newSel.length?"✅ أُضيفت "+newSel.length+" فاتورة للذمة — لا تنسَ الضغط على حفظ":"تم إلغاء الإضافة","info");
 };
 window.updateRC=function(){
   var prev=parseFloat((document.getElementById("rd-prev")||{}).value||0);
@@ -1837,6 +1870,9 @@ window.saveReading=function(cid,rid,y,m){
   var late=parseFloat(document.getElementById("rd-late").value||0);
   var study=parseFloat(document.getElementById("rd-study").value||0);
   var debt=parseFloat(document.getElementById("rd-debt").value||0);
+  var noteTxt=(document.getElementById("rd-note")||{}).value||"";
+  var carriedIds=(window._rdCarried||[]).slice();
+  var carryNoteTxt=window._rdCarryNote||"";
   var region=DB.regions.find(function(x){return x.id===rid;});
   var customer=DB.customers.find(function(x){return x.id===cid;});
   var reading={customerId:cid,year:y,month:m,prev:prev,curr:curr};
@@ -1874,7 +1910,10 @@ window.saveReading=function(cid,rid,y,m){
       issuedDate:isCur?isd:(ex?ex.issuedDate:""),
       dueDate:isCur?due:(ex?ex.dueDate:""),
       newCheckDate:isCur?ncd:(ex?ex.newCheckDate:""),
-      prevCheckDate:isCur?pcd:(ex?ex.prevCheckDate:"")};
+      prevCheckDate:isCur?pcd:(ex?ex.prevCheckDate:""),
+      carried:isCur?carriedIds:(ex&&ex.carried?ex.carried:[]),
+      carryNote:isCur?carryNoteTxt:(ex?(ex.carryNote||""):""),
+      note:isCur?noteTxt:(ex?(ex.note||""):"")};
     if(ex){nI=nI.map(function(x){return x.id===ex.id?ni:x;});}
     else{nI=nI.concat([ni]);}
   });
@@ -2857,7 +2896,8 @@ function rebuildRegionInv(rid,y,m,nR,nI){
       meterRent:rRent,meterMaint:rMaint,transformerMaint:rTrans,inspector:rInsp,
       bankFees:rBank,subscription:rSub,lateFees:rLate,studyFees:rStudy,debt:rDebt,totalDue:td,
       paid:ex?ex.paid:false,issuedDate:ex?ex.issuedDate:"",dueDate:ex?ex.dueDate:"",
-      newCheckDate:ex?ex.newCheckDate:"",prevCheckDate:ex?ex.prevCheckDate:""};
+      newCheckDate:ex?ex.newCheckDate:"",prevCheckDate:ex?ex.prevCheckDate:"",
+      carried:ex&&ex.carried?ex.carried:[],carryNote:ex?(ex.carryNote||""):"",note:ex?(ex.note||""):""};
     res=ex?res.map(function(x){return x.id===ex.id?ni:x;}):res.concat([ni]);
   });
   return res;
